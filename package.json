@@ -1,0 +1,9 @@
+{
+  "name": "quillmere-sample-review",
+  "private": true,
+  "type": "module",
+  "description": "FICTIONAL app used as the sample for a reliability review. No real company, person or data.",
+  "engines": { "node": ">=22.18" },
+  "dependencies": { "pg": "^8.13.0" },
+  "devDependencies": { "pg-fault-proxy": "^0.1.2" }
+}

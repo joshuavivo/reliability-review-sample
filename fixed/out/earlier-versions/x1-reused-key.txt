@@ -1,0 +1,7 @@
+target: fixed (earlier version of the fix: fix-v1)
+request 1 (key-A, qty 1) -> HTTP 201 {"order_id":1,"charged_cents":2000}
+request 2 (key-A again, qty 3) -> HTTP 200 {"order_id":1,"charged_cents":6000}
+request 3 (key-A again, qty 1, a true repeat) -> HTTP 200 {"order_id":1,"charged_cents":2000}
+charges at the provider: 1 (2000 cents); orders in database: 1
+
+RESULT: DEFECT REPRODUCED

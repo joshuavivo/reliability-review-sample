@@ -1,0 +1,8 @@
+target: app
+attempt 1 -> HTTP 500 {"error":"internal error"}
+attempt 2 (same request, same key) -> HTTP 201 {"order_id":2,"charged_cents":2000}
+fault fired: true
+orders in database: 2
+charges at the payment provider: 2  (2000 cents, 2000 cents)
+
+RESULT: DEFECT REPRODUCED

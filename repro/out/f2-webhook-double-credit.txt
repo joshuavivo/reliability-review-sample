@@ -1,0 +1,7 @@
+target: app
+unsigned/forged delivery -> HTTP 401   (signature check works)
+delivery 1 of evt_1001 -> HTTP 200 {"credited":2500}
+delivery 2 of evt_1001 -> HTTP 200 {"credited":2500}
+customer paid 2500 cents once. balance_cents = 5000, topup ledger rows = 2
+
+RESULT: DEFECT REPRODUCED

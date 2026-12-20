@@ -1,0 +1,5 @@
+target: fixed
+12 simultaneous claims: 1 answered 200 (credited), 11 refused
+policy is one 500-cent credit. balance_cents = 500, welcome ledger rows = 1
+
+RESULT: OK (defect not present)

@@ -1,0 +1,7 @@
+target: app
+spend 400 cents from a 1000-cent wallet -> HTTP 500 {"error":"internal error"}
+fault fired: true
+balance_cents = 600; ledger rows for this customer = 0
+opening balance 1000 + ledger sum 0 = 1000; balance says 600; unexplained difference = 400 cents
+
+RESULT: DEFECT REPRODUCED

@@ -1,0 +1,5 @@
+target: fixed
+two simultaneous refund requests -> HTTP 200 and HTTP 500
+provider refunds = 1; order status = refunded; refund ledger rows = 1
+
+RESULT: OK (defect not present)

@@ -1,0 +1,7 @@
+target: fixed
+customer 1, key order-1 -> HTTP 201 {"order_id":1,"charged_cents":2000}
+customer 2, the same key order-1, a different purchase -> HTTP 201 {"order_id":2,"charged_cents":1999}
+customer 1 repeats its own request -> HTTP 200 {"order_id":1,"charged_cents":2000}
+charges at the provider: 2 (2000, 1999 cents); orders in database: 2
+
+RESULT: OK (defect not present)

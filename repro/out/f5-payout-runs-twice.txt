@@ -1,0 +1,6 @@
+target: app
+two workers started together: jobs picked up = 1 and 1
+payouts sent to the supplier for one order: 2  (2000 cents, 2000 cents)
+job status = done
+
+RESULT: DEFECT REPRODUCED

@@ -1,0 +1,8 @@
+target: app
+spend -500 cents -> HTTP 200 {"balance_cents":"1500"}; balance_cents is now 1500
+spend 0.5 cents -> HTTP 500 {"error":"internal error"}; balance_cents is now 1500
+spend 400 cents -> HTTP 200 {"balance_cents":"1100"}; balance_cents is now 1100
+direct insert of a 'spend' ledger line of +500: accepted by the database
+a wallet of 1000 that made one legitimate spend of 400 should hold 600, it holds 1100
+
+RESULT: DEFECT REPRODUCED

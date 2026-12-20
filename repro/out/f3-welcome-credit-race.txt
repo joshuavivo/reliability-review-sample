@@ -1,0 +1,5 @@
+target: app
+12 simultaneous claims: 10 answered 200 (credited), 2 refused
+policy is one 500-cent credit. balance_cents = 5000, welcome ledger rows = 10
+
+RESULT: DEFECT REPRODUCED

@@ -1,0 +1,8 @@
+target: fixed
+spend -500 cents -> HTTP 400 {"error":"amount_cents must be a positive whole number"}; balance_cents is now 1000
+spend 0.5 cents -> HTTP 400 {"error":"amount_cents must be a positive whole number"}; balance_cents is now 1000
+spend 400 cents -> HTTP 200 {"balance_cents":"600"}; balance_cents is now 600
+direct insert of a 'spend' ledger line of +500: refused by the database
+a wallet of 1000 that made one legitimate spend of 400 should hold 600, it holds 600
+
+RESULT: OK (defect not present)

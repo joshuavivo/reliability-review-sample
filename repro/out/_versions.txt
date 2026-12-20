@@ -1,0 +1,2 @@
+PostgreSQL: PostgreSQL 16.14 (Homebrew) on aarch64-apple-darwin25.4.0, compiled by Apple clang version 21.0.0 (clang-2100.0.123.102), 64-bit
+node v26.3.0, pg 8.23.1, pg-fault-proxy 0.1.2

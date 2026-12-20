@@ -1,0 +1,7 @@
+target: fixed (earlier version of the fix: fix-v1)
+refund attempt 1 -> HTTP 500 {"error":"internal error"}   (fault fired: true)
+refunds sent by the provider so far: 1
+refund attempt 2 -> HTTP 409 {"error":"not refundable"}
+provider refunds = 1; order status = refund_pending; refund ledger rows = 0
+
+RESULT: DEFECT REPRODUCED

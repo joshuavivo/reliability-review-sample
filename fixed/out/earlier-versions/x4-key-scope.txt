@@ -1,0 +1,7 @@
+target: fixed (earlier version of the fix: fix-v3)
+customer 1, key order-1 -> HTTP 201 {"order_id":1,"charged_cents":2000}
+customer 2, the same key order-1, a different purchase -> HTTP 409 {"error":"idempotency_key already used for a different request"}
+customer 1 repeats its own request -> HTTP 200 {"order_id":1,"charged_cents":2000}
+charges at the provider: 1 (2000 cents); orders in database: 1
+
+RESULT: DEFECT REPRODUCED

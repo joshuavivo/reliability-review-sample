@@ -1,0 +1,7 @@
+target: fixed
+refund attempt 1 -> HTTP 500 {"error":"internal error"}   (fault fired: true)
+refunds sent by the provider so far: 1
+refund attempt 2 -> HTTP 200 {"refunded":1}
+provider refunds = 1; order status = refunded; refund ledger rows = 1
+
+RESULT: OK (defect not present)

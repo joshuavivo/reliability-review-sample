@@ -1,0 +1,312 @@
+--- app/jobs.ts
++++ fixed/jobs.ts
+@@ -4,10 +4,18 @@
+ // Run one queued job. Called by a timer in production (one per server process); called directly in tests.
+ // Job: pay the supplier for an order.
+ export async function runJobsOnce(pool: pg.Pool, provider: Provider): Promise<number> {
+-  const { rows } = await pool.query("select id, payload from jobs where status = 'queued' order by id limit 1");
++  // Claim one job; a second worker skips rows another worker has locked.
++  const { rows } = await pool.query(
++    "update jobs set status = 'running' where id = (select id from jobs where status = 'queued' order by id limit 1 for update skip locked) returning id, payload",
++  );
+   const job = rows[0];
+   if (!job) return 0;
+-  await provider.payout(job.payload.order_id, job.payload.amount_cents);
++  try {
++    await provider.payout(job.payload.order_id, job.payload.amount_cents, `payout-order-${job.payload.order_id}`);
++  } catch (err) {
++    await pool.query("update jobs set status = 'queued' where id = $1", [job.id]);
++    throw err;
++  }
+   await pool.query("update jobs set status = 'done' where id = $1", [job.id]);
+   return 1;
+ }
+--- app/money.ts
++++ fixed/money.ts
+@@ -1,9 +1,4 @@
+-// Money helpers. Prices are stored as dollars (double precision).
+-export function lineTotal(price: number, qty: number): number {
+-  return price * qty;
++// Money helpers. Everything is whole cents (integers); there is no float in a money path.
++export function lineTotalCents(priceCents: number, qty: number): number {
++  return priceCents * qty;
+ }
+-
+-// The payment provider wants whole cents.
+-export function toCents(dollars: number): number {
+-  return Math.floor(dollars * 100);
+-}
+--- app/orders.ts
++++ fixed/orders.ts
+@@ -1,27 +1,47 @@
+ import type pg from 'pg';
+ import type { Provider } from './provider.ts';
+-import { lineTotal, toCents } from './money.ts';
++import { lineTotalCents } from './money.ts';
+ 
+ type Deps = { pool: pg.Pool; provider: Provider };
+ 
+-// POST /orders  { customer_id, sku, qty }
+-// Charge the card, then record the order, the ledger line and the supplier payout job.
++// A repeat of a request we already saved returns what was saved. The same key with a different request is refused.
++function replay(o: any, body: any) {
++  if (o.customer_id !== body.customer_id || o.sku !== body.sku || o.qty !== body.qty) {
++    return { status: 409, body: { error: 'idempotency_key already used for a different request' } };
++  }
++  return { status: 200, body: { order_id: o.id, charged_cents: Number(o.total_cents) } };
++}
++
++// POST /orders  { customer_id, sku, qty, idempotency_key }
++// The client picks one key per purchase and sends the same key on every retry.
+ export async function placeOrder({ pool, provider }: Deps, body: any) {
+-  const { customer_id, sku, qty } = body;
+-  const { rows } = await pool.query('select price from products where sku = $1', [sku]);
++  const { customer_id, sku, qty, idempotency_key } = body;
++  if (!idempotency_key) return { status: 400, body: { error: 'idempotency_key required' } };
++  if (!Number.isSafeInteger(qty) || qty < 1 || qty > 1000) {
++    return { status: 400, body: { error: 'qty must be a whole number from 1 to 1000' } };
++  }
++  const seen = await pool.query('select id, customer_id, sku, qty, total_cents from orders where customer_id = $1 and idempotency_key = $2', [customer_id, idempotency_key]);
++  if (seen.rows[0]) return replay(seen.rows[0], body);
++  const { rows } = await pool.query('select price_cents from products where sku = $1', [sku]);
+   if (!rows[0]) return { status: 404, body: { error: 'no such product' } };
+-  const total = lineTotal(rows[0].price, qty);
+-  const cents = toCents(total);
++  const cents = lineTotalCents(rows[0].price_cents, qty);
+ 
+-  const charge = await provider.charge(customer_id, cents);
++  const charge = await provider.charge(customer_id, cents, `${customer_id}:${idempotency_key}`);
+ 
+   const client = await pool.connect();
+   try {
+     await client.query('begin');
+     const o = await client.query(
+-      'insert into orders (customer_id, sku, qty, total, charge_id) values ($1,$2,$3,$4,$5) returning id',
+-      [customer_id, sku, qty, total, charge.id],
++      'insert into orders (customer_id, sku, qty, total_cents, charge_id, idempotency_key) values ($1,$2,$3,$4,$5,$6) on conflict (customer_id, idempotency_key) do nothing returning id',
++      [customer_id, sku, qty, cents, charge.id, idempotency_key],
+     );
++    if (!o.rows[0]) {
++      // a retry of an order that already committed: return it, write nothing
++      await client.query('rollback');
++      client.release();
++      const prev = await pool.query('select id, customer_id, sku, qty, total_cents from orders where customer_id = $1 and idempotency_key = $2', [customer_id, idempotency_key]);
++      return replay(prev.rows[0], body);
++    }
+     await client.query(
+       "insert into ledger (customer_id, kind, amount_cents, ref) values ($1,'charge',$2,$3)",
+       [customer_id, cents, charge.id],
+@@ -39,25 +59,28 @@
+ }
+ 
+ // POST /orders/:id/refund
+-// Flip the order to refunded, ask the provider to refund, write the ledger line.
++// Claim the order in one short statement, call the provider with no transaction open, then record the result.
++// If the final write fails, the same request can be sent again: the provider key makes the repeat safe.
+ export async function refundOrder({ pool, provider }: Deps, orderId: number) {
++  const claim = await pool.query(
++    "update orders set status = 'refund_pending' where id = $1 and status in ('paid', 'refund_pending') returning customer_id, charge_id, total_cents",
++    [orderId],
++  );
++  const o = claim.rows[0];
++  if (!o) return { status: 409, body: { error: 'not refundable' } };
++  // If this call fails, the order stays 'refund_pending' and the same request can be sent again.
++  // (Resetting it to 'paid' here would undo a refund another request has just completed.)
++  await provider.refund(o.charge_id, `refund-order-${orderId}`);
+   const client = await pool.connect();
+   try {
+     await client.query('begin');
+-    const o = await client.query(
+-      "update orders set status = 'refunded' where id = $1 and status = 'paid' returning customer_id, charge_id, total",
+-      [orderId],
+-    );
+-    if (!o.rows[0]) {
+-      await client.query('rollback');
+-      client.release();
+-      return { status: 409, body: { error: 'not refundable' } };
++    const done = await client.query("update orders set status = 'refunded' where id = $1 and status = 'refund_pending' returning id", [orderId]);
++    if (done.rows[0]) {
++      await client.query(
++        "insert into ledger (customer_id, kind, amount_cents, ref) values ($1,'refund',$2,$3)",
++        [o.customer_id, o.total_cents, o.charge_id],
++      );
+     }
+-    await provider.refund(o.rows[0].charge_id);
+-    await client.query(
+-      "insert into ledger (customer_id, kind, amount_cents, ref) values ($1,'refund',$2,$3)",
+-      [o.rows[0].customer_id, toCents(o.rows[0].total), o.rows[0].charge_id],
+-    );
+     await client.query('commit');
+     client.release();
+     return { status: 200, body: { refunded: orderId } };
+@@ -69,6 +92,6 @@
+ 
+ // GET /orders/:id
+ export async function getOrder({ pool }: Pick<Deps, 'pool'>, id: number) {
+-  const { rows } = await pool.query('select id, status, total from orders where id = $1', [id]);
++  const { rows } = await pool.query('select id, status, total_cents from orders where id = $1', [id]);
+   return rows[0] ? { status: 200, body: rows[0] } : { status: 404, body: { error: 'not found' } };
+ }
+--- app/provider.ts
++++ fixed/provider.ts
+@@ -2,19 +2,19 @@
+ export type Provider = ReturnType<typeof providerClient>;
+ 
+ export function providerClient(baseUrl: string) {
+-  async function call(path: string, body: unknown) {
++  async function call(path: string, body: unknown, key: string) {
+     const res = await fetch(baseUrl + path, {
+       method: 'POST',
+-      headers: { 'content-type': 'application/json' },
++      headers: { 'content-type': 'application/json', 'idempotency-key': key },
+       body: JSON.stringify(body),
+     });
+     if (!res.ok) throw new Error(`provider ${path} -> ${res.status}`);
+     return (await res.json()) as { id: string };
+   }
+   return {
+-    charge: (customerId: number, amountCents: number) =>
+-      call('/charges', { customer: customerId, amount_cents: amountCents }),
+-    refund: (chargeId: string) => call('/refunds', { charge: chargeId }),
+-    payout: (orderId: number, amountCents: number) => call('/payouts', { order: orderId, amount_cents: amountCents }),
++    charge: (customerId: number, amountCents: number, key: string) =>
++      call('/charges', { customer: customerId, amount_cents: amountCents }, key),
++    refund: (chargeId: string, key: string) => call('/refunds', { charge: chargeId }, key),
++    payout: (orderId: number, amountCents: number, key: string) => call('/payouts', { order: orderId, amount_cents: amountCents }, key),
+   };
+ }
+--- app/schema.sql
++++ fixed/schema.sql
+@@ -7,17 +7,19 @@
+ create table products (
+   sku text primary key,
+   name text not null,
+-  price double precision not null
++  price_cents int not null
+ );
+ create table orders (
+   id serial primary key,
+   customer_id int not null references customers(id),
+   sku text not null references products(sku),
+-  qty int not null,
+-  total double precision not null,
++  qty int not null check (qty > 0),
++  total_cents bigint not null check (total_cents > 0),
+   charge_id text,
++  idempotency_key text not null,
+   status text not null default 'paid',
+-  created_at timestamptz not null default now()
++  created_at timestamptz not null default now(),
++  unique (customer_id, idempotency_key)
+ );
+ create table ledger (
+   id serial primary key,
+@@ -25,6 +27,7 @@
+   kind text not null,
+   amount_cents bigint not null,
+   ref text,
++  check (kind <> 'spend' or amount_cents < 0),
+   created_at timestamptz not null default now()
+ );
+ create table jobs (
+@@ -34,3 +37,6 @@
+   status text not null default 'queued',
+   created_at timestamptz not null default now()
+ );
++-- one top-up per provider event, one welcome credit per customer (F2, F3)
++create unique index ledger_topup_once on ledger (ref) where kind = 'topup';
++create unique index ledger_welcome_once on ledger (customer_id) where kind = 'welcome';
+--- app/wallet.ts
++++ fixed/wallet.ts
+@@ -9,17 +9,19 @@
+   const client = await pool.connect();
+   try {
+     await client.query('begin');
+-    await client.query('update customers set balance_cents = balance_cents + $1 where id = $2', [
+-      event.amount_cents,
+-      event.customer_id,
+-    ]);
+-    await client.query(
+-      "insert into ledger (customer_id, kind, amount_cents, ref) values ($1,'topup',$2,$3)",
++    const fresh = await client.query(
++      "insert into ledger (customer_id, kind, amount_cents, ref) values ($1,'topup',$2,$3) on conflict (ref) where kind = 'topup' do nothing returning id",
+       [event.customer_id, event.amount_cents, event.id],
+     );
++    if (fresh.rows[0]) {
++      await client.query('update customers set balance_cents = balance_cents + $1 where id = $2', [
++        event.amount_cents,
++        event.customer_id,
++      ]);
++    }
+     await client.query('commit');
+     client.release();
+-    return { status: 200, body: { credited: event.amount_cents } };
++    return { status: 200, body: { credited: fresh.rows[0] ? event.amount_cents : 0 } };
+   } catch (err) {
+     client.release(err as Error);
+     throw err;
+@@ -32,18 +34,15 @@
+   const client = await pool.connect();
+   try {
+     await client.query('begin');
+-    const seen = await client.query(
+-      "select count(*)::int as n from ledger where customer_id = $1 and kind = 'welcome'",
++    const ins = await client.query(
++      "insert into ledger (customer_id, kind, amount_cents) values ($1,'welcome',500) on conflict (customer_id) where kind = 'welcome' do nothing returning id",
+       [customerId],
+     );
+-    if (seen.rows[0].n > 0) {
++    if (!ins.rows[0]) {
+       await client.query('rollback');
+       client.release();
+       return { status: 409, body: { error: 'already claimed' } };
+     }
+-    await client.query("insert into ledger (customer_id, kind, amount_cents) values ($1,'welcome',500)", [
+-      customerId,
+-    ]);
+     await client.query('update customers set balance_cents = balance_cents + 500 where id = $1', [customerId]);
+     await client.query('commit');
+     client.release();
+@@ -58,15 +57,31 @@
+ // Take money out of the wallet, then write the ledger line for it.
+ export async function spend({ pool }: Deps, body: any) {
+   const { customer_id, amount_cents, ref } = body;
+-  const upd = await pool.query(
+-    'update customers set balance_cents = balance_cents - $1 where id = $2 and balance_cents >= $1 returning balance_cents',
+-    [amount_cents, customer_id],
+-  );
+-  if (!upd.rows[0]) return { status: 402, body: { error: 'insufficient balance' } };
+-  await pool.query("insert into ledger (customer_id, kind, amount_cents, ref) values ($1,'spend',$2,$3)", [
+-    customer_id,
+-    -amount_cents,
+-    ref,
+-  ]);
+-  return { status: 200, body: { balance_cents: upd.rows[0].balance_cents } };
++  if (!Number.isSafeInteger(amount_cents) || amount_cents <= 0) {
++    return { status: 400, body: { error: 'amount_cents must be a positive whole number' } };
++  }
++  const client = await pool.connect();
++  try {
++    await client.query('begin');
++    const upd = await client.query(
++      'update customers set balance_cents = balance_cents - $1 where id = $2 and balance_cents >= $1 returning balance_cents',
++      [amount_cents, customer_id],
++    );
++    if (!upd.rows[0]) {
++      await client.query('rollback');
++      client.release();
++      return { status: 402, body: { error: 'insufficient balance' } };
++    }
++    await client.query("insert into ledger (customer_id, kind, amount_cents, ref) values ($1,'spend',$2,$3)", [
++      customer_id,
++      -amount_cents,
++      ref,
++    ]);
++    await client.query('commit');
++    client.release();
++    return { status: 200, body: { balance_cents: upd.rows[0].balance_cents } };
++  } catch (err) {
++    client.release(err as Error);
++    throw err;
++  }
+ }

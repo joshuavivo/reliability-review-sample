@@ -1,0 +1,7 @@
+target: fixed
+mug: price is 1999 cents, customer was charged 1999 cents  [ok]
+sticker: price is 29 cents, customer was charged 29 cents  [ok]
+poster: price is 2000 cents, customer was charged 2000 cents  [ok]
+the old float expression Math.floor(price * qty * 100) (arithmetic only, not used by the fixed app), over 29997 price/qty pairs: 2508 give the wrong cent count
+
+RESULT: OK (defect not present)

@@ -1,0 +1,8 @@
+target: fixed
+attempt 1 -> HTTP 500 {"error":"internal error"}
+attempt 2 (same request, same key) -> HTTP 200 {"order_id":1,"charged_cents":2000}
+fault fired: true
+orders in database: 1
+charges at the payment provider: 1  (2000 cents)
+
+RESULT: OK (defect not present)

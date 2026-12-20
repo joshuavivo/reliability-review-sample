@@ -1,0 +1,5 @@
+target: fixed (earlier version of the fix: fix-v2)
+two simultaneous refund requests -> HTTP 200 and HTTP 500
+provider refunds = 1; order status = paid; refund ledger rows = 0
+
+RESULT: DEFECT REPRODUCED
