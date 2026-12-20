@@ -16,5 +16,5 @@ const told = [a, b].some((r) => r.status < 300);
 const recorded = o.status === 'paid' && l.n === 1 && j.n === 1;
 say(`some client was told the order succeeded: ${told ? 'yes' : 'no'}; the payment is recorded: ${recorded ? 'yes' : 'no'}`);
 // Success may only be reported when the payment is recorded; and exactly one charge, recorded once.
-verdict(!(charges.length === 1 && (!told || (o.status === 'paid' && l.n === 1 && j.n === 1)) && l.n <= 1 && j.n <= 1));
+verdict(!(charges.length === 1 && told && recorded && l.n === 1 && j.n === 1));
 await t.close();

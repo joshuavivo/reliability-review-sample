@@ -1,0 +1,11 @@
+target: fixed
+customer_id "1:2" (text) -> HTTP 400; charges made: 0
+customer_id " 2" (text with a space) -> HTTP 400; charges made: 0
+customer_id 1.5 -> HTTP 400; charges made: 0
+key "2:k" (contains a colon) -> HTTP 400; charges made: 0
+key that is an object -> HTTP 400; charges made: 0
+key of 2000 characters -> HTTP 400; charges made: 0
+wallet spend with customer_id "2" (text) -> HTTP 400; welcome credit for customer 99999999999999999999 -> HTTP 400
+a well-formed request -> HTTP 201
+
+RESULT: OK (defect not present)

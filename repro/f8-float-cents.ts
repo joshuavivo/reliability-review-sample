@@ -5,9 +5,11 @@ say(`target: ${LABEL}`);
 
 const want: Record<string, number> = { mug: 1999, sticker: 29, poster: 2000 }; // true prices in cents
 let wrong = 0;
+let setupBad = 0;
 for (const sku of Object.keys(want)) {
   const before = t.provider.state.charges.length;
-  await t.req('POST', '/orders', { customer_id: 1, sku, qty: 1, idempotency_key: `k-${sku}` });
+  const placed = await t.req('POST', '/orders', { customer_id: 1, sku, qty: 1, idempotency_key: `k-${sku}` });
+  if (placed.status !== 201) setupBad++;
   const charged = t.provider.state.charges[before]?.amount_cents;
   const mark = charged === want[sku] ? 'ok' : 'WRONG';
   if (charged !== want[sku]) wrong++;
@@ -20,5 +22,5 @@ for (let p = 1; p <= 9999; p++) for (let q = 1; q <= 3; q++) {
   if (Math.floor((p / 100) * q * 100) !== p * q) bad++;
 }
 say(`the old float expression Math.floor(price * qty * 100) (arithmetic only, not used by the fixed app), over ${total} price/qty pairs: ${bad} give the wrong cent count`);
-verdict(wrong > 0);
+verdict(wrong > 0, setupBad === 0 && t.provider.state.charges.length === 3);
 await t.close();

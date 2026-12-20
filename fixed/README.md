@@ -4,7 +4,7 @@ A review does not include making fixes. This folder is a patched copy of the fic
 
 ## Eight faults in earlier versions of the F1 and F9 fixes
 
-The first version of the fixes passed all the scripts and still had faults that only showed up when a retry or a second request was added. Each was reproduced before it was fixed. The six earlier versions are kept (`repro/fix-v1/` to `repro/fix-v6/`) so the outputs can be re-run. They show that a fix passing the original script is not yet a finished fix.
+The first version of the fixes passed all the scripts and still had faults that only showed up when a retry or a second request was added. Each was reproduced before it was fixed. The seven earlier versions are kept (`repro/fix-v1/` to `repro/fix-v7/`) so the outputs can be re-run. They show that a fix passing the original script is not yet a finished fix.
 
 **A reused key with a different request.** The first version returned the stored order's id but recomputed the amount from the new request: the key was reused with quantity 3 after quantity 1, the answer was 200 with 6000 cents, and only 2000 cents had been charged. Output from the first version, `fixed/out/earlier-versions/x1-reused-key.txt`:
 
@@ -197,6 +197,10 @@ some client was told the order succeeded: yes; the payment is recorded: yes
 
 RESULT: OK (defect not present)
 ```
+
+## Request identifiers
+
+The provider key is built as `customer_id:idempotency_key` and the fix did not check either part, so a probe tried to make two different customer and key pairs collide at the provider; it could not, because the order is reserved in the database before the provider is called and a malformed customer id fails there. The fix now answers 400 unless `customer_id` is a positive safe integer and the key matches `/^[A-Za-z0-9_-]{1,64}$/`, in the order, wallet spend and welcome credit paths, and check `repro/x9` shows the earlier version accepted a text customer id with a space, a key with a colon, an object and a 2000-character key (`fixed/out/earlier-versions/x9-request-identifiers.txt`, then `fixed/out/x9-request-identifiers.txt`).
 
 ## Limits of the sample's fix
 

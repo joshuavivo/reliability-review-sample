@@ -23,7 +23,7 @@
  }
 --- app/money.ts
 +++ fixed/money.ts
-@@ -1,9 +1,4 @@
+@@ -1,9 +1,11 @@
 -// Money helpers. Prices are stored as dollars (double precision).
 -export function lineTotal(price: number, qty: number): number {
 -  return price * qty;
@@ -31,18 +31,23 @@
 +export function lineTotalCents(priceCents: number, qty: number): number {
 +  return priceCents * qty;
  }
--
+ 
 -// The payment provider wants whole cents.
 -export function toCents(dollars: number): number {
 -  return Math.floor(dollars * 100);
--}
++// Identifiers that come from a request: a positive whole number that is safe to compare and store.
++export function isId(n: unknown): n is number {
++  return typeof n === 'number' && Number.isSafeInteger(n) && n >= 1;
+ }
++
++export const KEY_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 --- app/orders.ts
 +++ fixed/orders.ts
-@@ -1,37 +1,96 @@
+@@ -1,37 +1,99 @@
  import type pg from 'pg';
  import type { Provider } from './provider.ts';
 -import { lineTotal, toCents } from './money.ts';
-+import { lineTotalCents } from './money.ts';
++import { lineTotalCents, isId, KEY_PATTERN } from './money.ts';
  
  type Deps = { pool: pg.Pool; provider: Provider };
  
@@ -65,7 +70,10 @@
 -  const { customer_id, sku, qty } = body;
 -  const { rows } = await pool.query('select price from products where sku = $1', [sku]);
 +  const { customer_id, sku, qty, idempotency_key } = body;
-+  if (!idempotency_key) return { status: 400, body: { error: 'idempotency_key required' } };
++  if (!isId(customer_id)) return { status: 400, body: { error: 'customer_id must be a positive whole number' } };
++  if (typeof idempotency_key !== 'string' || !KEY_PATTERN.test(idempotency_key)) {
++    return { status: 400, body: { error: 'idempotency_key must be 1 to 64 letters, digits, - or _' } };
++  }
 +  if (!Number.isSafeInteger(qty) || qty < 1 || qty > 1000) {
 +    return { status: 400, body: { error: 'qty must be a whole number from 1 to 1000' } };
 +  }
@@ -155,7 +163,7 @@
    } catch (err) {
      client.release(err as Error);
      throw err;
-@@ -39,25 +98,28 @@
+@@ -39,25 +101,28 @@
  }
  
  // POST /orders/:id/refund
@@ -198,7 +206,7 @@
      await client.query('commit');
      client.release();
      return { status: 200, body: { refunded: orderId } };
-@@ -69,6 +131,6 @@
+@@ -69,6 +134,6 @@
  
  // GET /orders/:id
  export async function getOrder({ pool }: Pick<Deps, 'pool'>, id: number) {
@@ -285,7 +293,13 @@
 +create unique index ledger_welcome_once on ledger (customer_id) where kind = 'welcome';
 --- app/wallet.ts
 +++ fixed/wallet.ts
-@@ -9,17 +9,19 @@
+@@ -1,4 +1,5 @@
+ import type pg from 'pg';
++import { isId } from './money.ts';
+ 
+ type Deps = { pool: pg.Pool };
+ 
+@@ -9,17 +10,19 @@
    const client = await pool.connect();
    try {
      await client.query('begin');
@@ -312,7 +326,11 @@
    } catch (err) {
      client.release(err as Error);
      throw err;
-@@ -32,18 +34,15 @@
+@@ -29,21 +32,19 @@
+ // POST /customers/:id/welcome-credit
+ // One $5.00 welcome credit per customer.
+ export async function welcomeCredit({ pool }: Deps, customerId: number) {
++  if (!isId(customerId)) return { status: 400, body: { error: 'customer_id must be a positive whole number' } };
    const client = await pool.connect();
    try {
      await client.query('begin');
@@ -334,7 +352,7 @@
      await client.query('update customers set balance_cents = balance_cents + 500 where id = $1', [customerId]);
      await client.query('commit');
      client.release();
-@@ -58,15 +57,31 @@
+@@ -58,15 +59,32 @@
  // Take money out of the wallet, then write the ledger line for it.
  export async function spend({ pool }: Deps, body: any) {
    const { customer_id, amount_cents, ref } = body;
@@ -349,6 +367,7 @@
 -    ref,
 -  ]);
 -  return { status: 200, body: { balance_cents: upd.rows[0].balance_cents } };
++  if (!isId(customer_id)) return { status: 400, body: { error: 'customer_id must be a positive whole number' } };
 +  if (!Number.isSafeInteger(amount_cents) || amount_cents <= 0) {
 +    return { status: 400, body: { error: 'amount_cents must be a positive whole number' } };
 +  }

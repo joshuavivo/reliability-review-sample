@@ -1,8 +1,9 @@
 target: fixed
+control: qty 1 -> HTTP 201
 qty -1 -> HTTP 400; provider charged nothing; order saved: no
 qty 0 -> HTTP 400; provider charged nothing; order saved: no
 qty 1.5 -> HTTP 400; provider charged nothing; order saved: no
 qty 3000000000 -> HTTP 400; provider charged nothing; order saved: no
-orders in the database: 0; charges at the provider: 0
+orders in the database: 1; charges at the provider: 1
 
 RESULT: OK (defect not present)

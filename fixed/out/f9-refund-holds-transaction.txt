@@ -1,6 +1,7 @@
 target: fixed
+three orders created -> HTTP 201, 201, 201
 400 ms into two slow refunds: connections 'idle in transaction' = 0
-unrelated GET /orders/3 -> HTTP 200 in 4 ms (a primary-key read)
-both refunds finished after 1512 ms
+unrelated GET /orders/3 -> HTTP 200 in 3 ms (a primary-key read)
+both refunds -> HTTP 200 and 200, finished after 1511 ms
 
 RESULT: OK (defect not present)

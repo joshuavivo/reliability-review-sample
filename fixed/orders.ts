@@ -1,6 +1,6 @@
 import type pg from 'pg';
 import type { Provider } from './provider.ts';
-import { lineTotalCents } from './money.ts';
+import { lineTotalCents, isId, KEY_PATTERN } from './money.ts';
 
 type Deps = { pool: pg.Pool; provider: Provider };
 
@@ -19,7 +19,10 @@ function answerForExisting(o: any, body: any) {
 // Order of work: reserve the key (a 'pending' order row with the amount), charge that stored amount, mark the row 'paid'.
 export async function placeOrder({ pool, provider }: Deps, body: any) {
   const { customer_id, sku, qty, idempotency_key } = body;
-  if (!idempotency_key) return { status: 400, body: { error: 'idempotency_key required' } };
+  if (!isId(customer_id)) return { status: 400, body: { error: 'customer_id must be a positive whole number' } };
+  if (typeof idempotency_key !== 'string' || !KEY_PATTERN.test(idempotency_key)) {
+    return { status: 400, body: { error: 'idempotency_key must be 1 to 64 letters, digits, - or _' } };
+  }
   if (!Number.isSafeInteger(qty) || qty < 1 || qty > 1000) {
     return { status: 400, body: { error: 'qty must be a whole number from 1 to 1000' } };
   }

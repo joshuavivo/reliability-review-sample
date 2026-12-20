@@ -1,0 +1,11 @@
+target: fixed (earlier version of the fix: fix-v7)
+customer_id "1:2" (text) -> HTTP 500; charges made: 0
+customer_id " 2" (text with a space) -> HTTP 201; charges made: 1
+customer_id 1.5 -> HTTP 500; charges made: 0
+key "2:k" (contains a colon) -> HTTP 201; charges made: 1
+key that is an object -> HTTP 201; charges made: 1
+key of 2000 characters -> HTTP 201; charges made: 1
+wallet spend with customer_id "2" (text) -> HTTP 200; welcome credit for customer 99999999999999999999 -> HTTP 500
+a well-formed request -> HTTP 201
+
+RESULT: DEFECT REPRODUCED

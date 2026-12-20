@@ -17,5 +17,5 @@ say(`delivery 2 of evt_1001 -> HTTP ${d2.status} ${JSON.stringify(d2.body)}`);
 const [c] = await t.sql('select balance_cents from customers where id = 1');
 const [l] = await t.sql("select count(*)::int n from ledger where kind = 'topup' and customer_id = 1");
 say(`customer paid 2500 cents once. balance_cents = ${c.balance_cents}, topup ledger rows = ${l.n}`);
-verdict(Number(c.balance_cents) > 2500);
+verdict(Number(c.balance_cents) > 2500, bad.status === 401 && d1.status === 200 && Number(c.balance_cents) >= 2500 && l.n >= 1);
 await t.close();

@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import { isId } from './money.ts';
 
 type Deps = { pool: pg.Pool };
 
@@ -31,6 +32,7 @@ export async function handleTopup({ pool }: Deps, event: any) {
 // POST /customers/:id/welcome-credit
 // One $5.00 welcome credit per customer.
 export async function welcomeCredit({ pool }: Deps, customerId: number) {
+  if (!isId(customerId)) return { status: 400, body: { error: 'customer_id must be a positive whole number' } };
   const client = await pool.connect();
   try {
     await client.query('begin');
@@ -57,6 +59,7 @@ export async function welcomeCredit({ pool }: Deps, customerId: number) {
 // Take money out of the wallet, then write the ledger line for it.
 export async function spend({ pool }: Deps, body: any) {
   const { customer_id, amount_cents, ref } = body;
+  if (!isId(customer_id)) return { status: 400, body: { error: 'customer_id must be a positive whole number' } };
   if (!Number.isSafeInteger(amount_cents) || amount_cents <= 0) {
     return { status: 400, body: { error: 'amount_cents must be a positive whole number' } };
   }

@@ -114,7 +114,10 @@ export async function setup(name: string, opts: { poolMax?: number } = {}) {
 }
 
 export function say(s = '') { console.log(s); }
-export function verdict(defectReproduced: boolean) {
+// defectReproduced: the failure was seen. setupOk: the script's own setup and the positive evidence it needs ran as intended;
+// without that, a refused or broken setup would print OK, so the result is INCONCLUSIVE instead (and run.sh counts it as unexpected).
+export function verdict(defectReproduced: boolean, setupOk = true) {
   say();
+  if (!setupOk) { say('RESULT: INCONCLUSIVE (the setup did not run as intended)'); return; }
   say(defectReproduced ? 'RESULT: DEFECT REPRODUCED' : 'RESULT: OK (defect not present)');
 }

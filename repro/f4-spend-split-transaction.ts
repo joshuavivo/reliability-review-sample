@@ -19,5 +19,5 @@ say(`fault fired: ${fired}`);
 say(`balance_cents = ${c.balance_cents}; ledger rows for this customer = ${l.n}`);
 const gap = 1000 + Number(l.s) - Number(c.balance_cents);
 say(`opening balance 1000 + ledger sum ${l.s} = ${1000 + Number(l.s)}; balance says ${c.balance_cents}; unexplained difference = ${gap} cents`);
-verdict(gap !== 0);
+verdict(gap !== 0, fired && r.status === 500 && Number(c.balance_cents) > 0);
 await t.close();
