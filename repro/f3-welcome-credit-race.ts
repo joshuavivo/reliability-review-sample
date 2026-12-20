@@ -10,5 +10,5 @@ say(`12 simultaneous claims: ${ok} answered 200 (credited), ${results.length - o
 const [c] = await t.sql('select balance_cents from customers where id = 3');
 const [l] = await t.sql("select count(*)::int n from ledger where kind = 'welcome' and customer_id = 3");
 say(`policy is one 500-cent credit. balance_cents = ${c.balance_cents}, welcome ledger rows = ${l.n}`);
-verdict(l.n > 1);
+verdict(l.n > 1, ok >= 1 && l.n >= 1 && Number(c.balance_cents) >= 500);
 await t.close();

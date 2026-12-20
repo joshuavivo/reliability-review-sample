@@ -49,7 +49,7 @@ done
 # the earlier versions of the fix must still show the problems the checks were written for
 for f in repro/x*.ts; do
   n=$(basename "$f" .ts)
-  case "$n" in x8*) d=fix-v6;; x6*|x7*) d=fix-v5;; x5*) d=fix-v4;; x4*) d=fix-v3;; x3*) d=fix-v2;; *) d=fix-v1;; esac
+  case "$n" in x9*) d=fix-v7;; x8*) d=fix-v6;; x6*|x7*) d=fix-v5;; x5*) d=fix-v4;; x4*) d=fix-v3;; x3*) d=fix-v2;; *) d=fix-v1;; esac
   TARGET=fixed TARGET_DIR="$PWD/repro/$d" node "$f" > "$OUT/fixed/earlier-versions/$n.txt" 2>&1
   grep -q "RESULT: DEFECT REPRODUCED" "$OUT/fixed/earlier-versions/$n.txt" || { echo "UNEXPECTED ($d): $n"; bad=1; }
   printf '%-40s earlier version of the fix (%s): %s\n' "$n" "$d" "$(grep -o 'RESULT: .*' "$OUT/fixed/earlier-versions/$n.txt" | cut -c9-40)"

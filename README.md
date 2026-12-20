@@ -15,7 +15,7 @@ This is a sample of the written report from the Postgres and payments reliabilit
 ```
 ./run.sh
 ```
-It prints one line per finding. Every finding reads `DEFECT REPRODUCED` on `app/` and `OK` on `fixed/`; the eight extra checks read `OK` on `fixed/` and `DEFECT REPRODUCED` on the earlier versions of the fix in `repro/`.
+It prints one line per finding. Every finding reads `DEFECT REPRODUCED` on `app/` and `OK` on `fixed/`; the nine extra checks read `OK` on `fixed/` and `DEFECT REPRODUCED` on the earlier versions of the fix in `repro/`.
 
 What it needs:
 - Node.js 22.18 or later. Run here on v22.23.1 and v26.3.0.
@@ -30,7 +30,7 @@ Just the double charge, with your own PostgreSQL on port 55455 (`PGPORT` to chan
 
 ## Folders
 - `app/` the service as reviewed (TypeScript run directly by Node, `pg`, 276 lines including the SQL schema).
-- `repro/` one script per finding, `lib.ts` (stand-in payment provider and harness), `out/` saved outputs. Also `x1` to `x8`: extra checks on the fixed code, and `fix-v1/` to `fix-v6/`: earlier versions of the fix they were written against.
+- `repro/` one script per finding, `lib.ts` (stand-in payment provider and harness), `out/` saved outputs. Also `x1` to `x9`: extra checks on the fixed code, and `fix-v1/` to `fix-v7/`: earlier versions of the fix they were written against.
 - `fixed/` an appendix, NOT part of the deliverable (a review does not include fixes): a working fix for each finding so a reader can check the findings are real. See `fixed/README.md`.
 - `REPORT.md` the sample report.
 

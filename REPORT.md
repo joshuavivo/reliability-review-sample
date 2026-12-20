@@ -261,11 +261,12 @@ plus `check (kind <> 'spend' or amount_cents < 0)` on `ledger`.
 
 ```
 target: app
+control: qty 1 -> HTTP 201
 qty -1 -> HTTP 201; provider charged -2000 cents; order saved: yes
 qty 0 -> HTTP 201; provider charged 0 cents; order saved: yes
 qty 1.5 -> HTTP 500; provider charged 3000 cents; order saved: no
 qty 3000000000 -> HTTP 500; provider charged 6000000000000 cents; order saved: no
-orders in the database: 2; charges at the provider: 4
+orders in the database: 3; charges at the provider: 5
 
 RESULT: DEFECT REPRODUCED
 ```
@@ -328,9 +329,10 @@ The last line is plain JavaScript arithmetic over every price from $0.01 to $99.
 
 ```
 target: app
+three orders created -> HTTP 201, 201, 201
 400 ms into two slow refunds: connections 'idle in transaction' = 2
-unrelated GET /orders/3 -> HTTP 200 in 1101 ms (a primary-key read)
-both refunds finished after 1508 ms
+unrelated GET /orders/3 -> HTTP 200 in 1105 ms (a primary-key read)
+both refunds -> HTTP 200 and 200, finished after 1513 ms
 
 RESULT: DEFECT REPRODUCED
 ```
@@ -391,10 +393,10 @@ The `fixed/` folder holds a patched copy of the sample app. **It is not part of 
 | F4 | `f4-spend-split-transaction.ts` | balance 1000, no unexplained difference | `fixed/out/f4-spend-split-transaction.txt` |
 | F5 | `f5-payout-runs-twice.ts` | 1 payout | `fixed/out/f5-payout-runs-twice.txt` |
 | F6 | `f6-negative-spend.ts` | the negative amount is refused; the database also refuses a positive 'spend' line; balance 600 | `fixed/out/f6-negative-spend.txt` |
-| F7 | `f7-order-qty.ts` | all four quantities refused before any charge; 0 orders, 0 charges | `fixed/out/f7-order-qty.txt` |
+| F7 | `f7-order-qty.ts` | all four quantities refused by the quantity rule before any charge; only the control order (quantity 1) exists | `fixed/out/f7-order-qty.txt` |
 | F8 | `f8-float-cents.ts` | 1999, 29, 2000 cents charged | `fixed/out/f8-float-cents.txt` |
-| F9 | `f9-refund-holds-transaction.ts` | 0 idle in transaction; the read took 4 ms | `fixed/out/f9-refund-holds-transaction.txt` |
+| F9 | `f9-refund-holds-transaction.ts` | 0 idle in transaction; the read took 3 ms; both refunds answered 200 | `fixed/out/f9-refund-holds-transaction.txt` |
 
 ### Earlier versions of the fixes
 
-The first version of the F1 and F9 fixes passed all the scripts and still had faults that only showed up with a retry or a second request. The six earlier versions are kept in `repro/`, and the eight extra checks that catch them (`repro/x1` to `x8`) are described in [`fixed/README.md`](fixed/README.md).
+The first version of the F1 and F9 fixes passed all the scripts and still had faults that only showed up with a retry or a second request. The seven earlier versions are kept in `repro/`, and the nine extra checks (`repro/x1` to `x9`) are described in [`fixed/README.md`](fixed/README.md).

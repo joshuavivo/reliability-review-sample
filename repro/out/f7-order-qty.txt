@@ -1,8 +1,9 @@
 target: app
+control: qty 1 -> HTTP 201
 qty -1 -> HTTP 201; provider charged -2000 cents; order saved: yes
 qty 0 -> HTTP 201; provider charged 0 cents; order saved: yes
 qty 1.5 -> HTTP 500; provider charged 3000 cents; order saved: no
 qty 3000000000 -> HTTP 500; provider charged 6000000000000 cents; order saved: no
-orders in the database: 2; charges at the provider: 4
+orders in the database: 3; charges at the provider: 5
 
 RESULT: DEFECT REPRODUCED
