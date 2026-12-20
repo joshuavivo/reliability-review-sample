@@ -1,0 +1,7 @@
+target: fixed
+attempt 1 -> HTTP 500 {"error":"internal error"}   (fault fired: true); charges so far: 1
+retry of the same request -> HTTP 200 {"order_id":1,"charged_cents":1999}
+charges at the provider: 1; order status: paid; ledger charge rows: 1; payout jobs: 1
+provider charged the wrong amount: HTTP 409; order status: needs_review; the retry -> HTTP 409; extra charges by the retry: 0
+
+RESULT: OK (defect not present)

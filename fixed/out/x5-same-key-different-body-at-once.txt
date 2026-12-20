@@ -1,0 +1,9 @@
+target: fixed
+request A (qty 1) -> HTTP 201 {"order_id":1,"charged_cents":2000}
+request B (qty 3) -> HTTP 409 {"error":"idempotency_key already used for a different request"}
+charges at the provider: 1 (2000 cents)
+order saved: qty 1, total 2000 cents, status paid
+provider fails the charge: HTTP 500; the same request sent again: HTTP 200 {"order_id":3,"charged_cents":1999}
+charges made for that purchase: 1
+
+RESULT: OK (defect not present)

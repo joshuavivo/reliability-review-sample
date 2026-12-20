@@ -69,19 +69,28 @@ RESULT: DEFECT REPRODUCED
 
 The first attempt got a 500, yet the order it sent was saved. The key in the script is the client's key; the app ignores it.
 
-**Fix plan:** the client sends one key per purchase and reuses it on every retry. The server looks the key up before charging; a key it has seen returns the stored order and charges nothing; a key reused with a different request is refused with a 409. The customer and the key together are passed to the provider and made unique per customer on the orders table, so two requests at the same instant also collapse to one. Illustrative diff (the working version is in the appendix):
+**Fix plan:** the client sends one key per purchase and reuses it on every retry. The server reserves the key before it charges anything: it inserts an order row with status `pending` and the amount (customer, key, product, quantity, total) under a unique constraint on the customer and the key. Only the request that wins that insert calls the provider for the first time. A request that loses it reads the reserved row. The same request after the order is paid gets the stored result; a different request gets a 409. The same request while the order is not finished is a retry: it takes the amount stored on the reserved row (not a freshly computed one, so a price that changed in between cannot change what is charged; the stored amount is what the customer was shown the first time), asks the provider whether a charge already exists for the key, and only charges if none does. The provider call carries the customer and the key together as its idempotency key. Before a request gives up on a refused charge and marks the row `failed`, it asks the provider once more for a charge under the key, because an identical request that is in flight at the same moment calls the provider too (the provider dedupes on the key) and may have been charged. After the charge, the server checks that the amount the provider returns equals the reserved amount, then marks the row `paid` (from `pending` or `failed`) and writes the ledger line and the payout job in one transaction, once. If that update changes no row, the server reads the order again and answers from what is stored: a request is told it succeeded only when the payment is recorded. A refused charge with no charge found marks the row `failed`, and the same request sent again takes it back. A charge for the wrong amount marks the row `needs_review` and stops. Illustrative diff (the working version is in the appendix):
 
 ```diff
-+  const seen = await pool.query('select ... from orders where customer_id = $1 and idempotency_key = $2', [customer_id, idempotency_key]);
-+  if (seen.rows[0]) return replay(seen.rows[0], body);   // same request: stored result; different request: 409
++  const reserved = await pool.query("insert into orders (customer_id, sku, qty, total_cents, idempotency_key, status) values (...,'pending') on conflict (customer_id, idempotency_key) do nothing returning id, total_cents", [...]);
++  // lost the insert: same request, unfinished -> retry with cents = the reserved total_cents; otherwise stored result or 409
 -  const charge = await provider.charge(customer_id, cents);
-+  const charge = await provider.charge(customer_id, cents, `${customer_id}:${idempotency_key}`);
--      'insert into orders (...) values (...) returning id',
-+      'insert into orders (..., idempotency_key) values (...) on conflict (customer_id, idempotency_key) do nothing returning id',
++  let charge = retry ? await provider.findCharge(key) : null;          // a charge may already exist
++  if (!charge) charge = await provider.charge(customer_id, cents, key); // key = customer_id:idempotency_key
++  if (Number(charge.amount_cents) !== cents) { /* set status 'needs_review' and stop */ }
++  await client.query("update orders set status = 'paid', charge_id = $2 where id = $1 and status in ('pending', 'failed')", [orderId, charge.id]);
 ```
 plus `idempotency_key text not null` and `unique (customer_id, idempotency_key)` on `orders`.
 
-**Not examined:** the plan relies on the provider honouring an idempotency key the way many providers document one (key lifetime, what happens to a reused key with another amount). The stand-in provider in `repro/lib.ts` does; a real provider would be read against its documentation. Two identical requests at the same instant are left to the provider's key handling and were run only against the stand-in, which dedupes atomically.
+**Limits of the sample's fix.** This is what a production version would still need.
+- (a) Two requests can work on the same reserved order at the same time. The fix makes the outcome correct for the cases checked (`repro/x5` to `x8`), but a production version would give each attempt a lease, so that only its owner can change the row.
+- (b) A retry after a failed charge charges the price stored at the first attempt, by design. A production version would expire a reservation after a short window and quote again.
+- (c) Nothing completes a `pending` order unless the client sends the request again. A production version needs a reconciliation job. A `needs_review` order (the provider charged a different amount than reserved) waits for a person.
+- (d) The lookup of a charge by its key assumes the real provider offers one, and that it handles two simultaneous calls with the same key safely; the stand-in provider does both.
+
+Scoping exactly this kind of work is what the fix quote at the end of a real review is for.
+
+**Not examined:** the plan relies on the provider honouring an idempotency key the way many providers document one (key lifetime, what happens to a reused key with another amount). The stand-in provider in `repro/lib.ts` does; a real provider would be read against its documentation. Two requests with the same customer and key arriving together, including with different quantities, a price change between a refused charge and its retry, and a charge captured but not recorded are covered by the checks `repro/x5` to `x8` (see the appendix).
 
 ---
 
@@ -320,7 +329,7 @@ The last line is plain JavaScript arithmetic over every price from $0.01 to $99.
 ```
 target: app
 400 ms into two slow refunds: connections 'idle in transaction' = 2
-unrelated GET /orders/3 -> HTTP 200 in 1100 ms (a primary-key read)
+unrelated GET /orders/3 -> HTTP 200 in 1101 ms (a primary-key read)
 both refunds finished after 1508 ms
 
 RESULT: DEFECT REPRODUCED
@@ -388,4 +397,4 @@ The `fixed/` folder holds a patched copy of the sample app. **It is not part of 
 
 ### Earlier versions of the fixes
 
-The first version of the F1 and F9 fixes passed all the scripts and still had faults that only showed up with a retry or a second request. The three earlier versions are kept in `repro/`, and the four extra checks that catch them (`repro/x1` to `x4`) are described in [`fixed/README.md`](fixed/README.md).
+The first version of the F1 and F9 fixes passed all the scripts and still had faults that only showed up with a retry or a second request. The six earlier versions are kept in `repro/`, and the eight extra checks that catch them (`repro/x1` to `x8`) are described in [`fixed/README.md`](fixed/README.md).

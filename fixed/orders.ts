@@ -4,54 +4,93 @@ import { lineTotalCents } from './money.ts';
 
 type Deps = { pool: pg.Pool; provider: Provider };
 
-// A repeat of a request we already saved returns what was saved. The same key with a different request is refused.
-function replay(o: any, body: any) {
+// What to answer when the key belongs to an order that is finished, or that a person must look at.
+function answerForExisting(o: any, body: any) {
   if (o.customer_id !== body.customer_id || o.sku !== body.sku || o.qty !== body.qty) {
     return { status: 409, body: { error: 'idempotency_key already used for a different request' } };
   }
-  return { status: 200, body: { order_id: o.id, charged_cents: Number(o.total_cents) } };
+  if (o.status === 'paid') return { status: 200, body: { order_id: o.id, charged_cents: Number(o.total_cents) } };
+  if (o.status === 'needs_review') return { status: 409, body: { error: 'this order needs a person to look at it' } };
+  return { status: 409, body: { error: 'the payment is not recorded yet; send the same request again' } };
 }
 
 // POST /orders  { customer_id, sku, qty, idempotency_key }
 // The client picks one key per purchase and sends the same key on every retry.
+// Order of work: reserve the key (a 'pending' order row with the amount), charge that stored amount, mark the row 'paid'.
 export async function placeOrder({ pool, provider }: Deps, body: any) {
   const { customer_id, sku, qty, idempotency_key } = body;
   if (!idempotency_key) return { status: 400, body: { error: 'idempotency_key required' } };
   if (!Number.isSafeInteger(qty) || qty < 1 || qty > 1000) {
     return { status: 400, body: { error: 'qty must be a whole number from 1 to 1000' } };
   }
-  const seen = await pool.query('select id, customer_id, sku, qty, total_cents from orders where customer_id = $1 and idempotency_key = $2', [customer_id, idempotency_key]);
-  if (seen.rows[0]) return replay(seen.rows[0], body);
   const { rows } = await pool.query('select price_cents from products where sku = $1', [sku]);
   if (!rows[0]) return { status: 404, body: { error: 'no such product' } };
-  const cents = lineTotalCents(rows[0].price_cents, qty);
+  const quoted = lineTotalCents(rows[0].price_cents, qty);
 
-  const charge = await provider.charge(customer_id, cents, `${customer_id}:${idempotency_key}`);
+  // 1. Reserve. The unique (customer_id, idempotency_key) decides which of several simultaneous requests goes on.
+  const reserved = await pool.query(
+    "insert into orders (customer_id, sku, qty, total_cents, idempotency_key, status) values ($1,$2,$3,$4,$5,'pending') on conflict (customer_id, idempotency_key) do nothing returning id, total_cents",
+    [customer_id, sku, qty, quoted, idempotency_key],
+  );
+  let orderId = reserved.rows[0]?.id;
+  let cents = quoted;
+  const retry = !reserved.rows[0];
+  if (retry) {
+    const prev = await pool.query('select id, customer_id, sku, qty, total_cents, status from orders where customer_id = $1 and idempotency_key = $2', [customer_id, idempotency_key]);
+    const o = prev.rows[0];
+    const same = o.customer_id === customer_id && o.sku === sku && o.qty === qty;
+    if (!same || (o.status !== 'pending' && o.status !== 'failed')) return answerForExisting(o, body);
+    // The same request again, for an order that is not finished. From here on the amount is the one reserved
+    // the first time, whatever the price is now.
+    orderId = o.id;
+    cents = Number(o.total_cents);
+    if (o.status === 'failed') await pool.query("update orders set status = 'pending' where id = $1 and status = 'failed'", [orderId]);
+  }
 
+  // 2. Charge, with nothing held open. On a retry, first ask the provider whether the charge already exists
+  // (a previous attempt may have been captured and then failed to record, or timed out).
+  const key = `${customer_id}:${idempotency_key}`;
+  let charge = retry ? await provider.findCharge(key) : null;
+  if (!charge) {
+    try {
+      charge = await provider.charge(customer_id, cents, key);
+    } catch (err) {
+      // Another request with the same key may have been charged meanwhile: look before giving up.
+      charge = await provider.findCharge(key).catch(() => null);
+      if (!charge) {
+        await pool.query("update orders set status = 'failed' where id = $1 and status = 'pending'", [orderId]);
+        throw err;
+      }
+    }
+  }
+  if (Number(charge.amount_cents) !== cents) {
+    // Charged an amount other than the one reserved: a person has to look at it. The retry gets a 409.
+    await pool.query("update orders set status = 'needs_review', charge_id = $2 where id = $1 and status = 'pending'", [orderId, charge.id]);
+    return { status: 409, body: { error: 'this order needs a person to look at it' } };
+  }
+
+  // 3. Record: mark paid, write the ledger line and the payout job together (once, whoever gets here first).
   const client = await pool.connect();
   try {
     await client.query('begin');
-    const o = await client.query(
-      'insert into orders (customer_id, sku, qty, total_cents, charge_id, idempotency_key) values ($1,$2,$3,$4,$5,$6) on conflict (customer_id, idempotency_key) do nothing returning id',
-      [customer_id, sku, qty, cents, charge.id, idempotency_key],
-    );
-    if (!o.rows[0]) {
-      // a retry of an order that already committed: return it, write nothing
-      await client.query('rollback');
-      client.release();
-      const prev = await pool.query('select id, customer_id, sku, qty, total_cents from orders where customer_id = $1 and idempotency_key = $2', [customer_id, idempotency_key]);
-      return replay(prev.rows[0], body);
+    const paid = await client.query("update orders set status = 'paid', charge_id = $2 where id = $1 and status in ('pending', 'failed') returning id", [orderId, charge.id]);
+    if (paid.rows[0]) {
+      await client.query(
+        "insert into ledger (customer_id, kind, amount_cents, ref) values ($1,'charge',$2,$3)",
+        [customer_id, cents, charge.id],
+      );
+      await client.query("insert into jobs (kind, payload) values ('supplier_payout', $1)", [
+        JSON.stringify({ order_id: orderId, amount_cents: cents }),
+      ]);
     }
-    await client.query(
-      "insert into ledger (customer_id, kind, amount_cents, ref) values ($1,'charge',$2,$3)",
-      [customer_id, cents, charge.id],
-    );
-    await client.query("insert into jobs (kind, payload) values ('supplier_payout', $1)", [
-      JSON.stringify({ order_id: o.rows[0].id, amount_cents: cents }),
-    ]);
     await client.query('commit');
     client.release();
-    return { status: 201, body: { order_id: o.rows[0].id, charged_cents: cents } };
+    if (!paid.rows[0]) {
+      // Nothing was changed: someone else recorded this order, or it is in another state. Answer from what is stored.
+      const now = await pool.query('select id, customer_id, sku, qty, total_cents, status from orders where id = $1', [orderId]);
+      return answerForExisting(now.rows[0], body);
+    }
+    return { status: retry ? 200 : 201, body: { order_id: orderId, charged_cents: cents } };
   } catch (err) {
     client.release(err as Error);
     throw err;

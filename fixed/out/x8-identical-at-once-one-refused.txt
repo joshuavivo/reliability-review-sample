@@ -1,0 +1,5 @@
+target: fixed
+charges at the provider: 1; order status: paid; ledger charge rows: 1; payout jobs: 1
+some client was told the order succeeded: yes; the payment is recorded: yes
+
+RESULT: OK (defect not present)

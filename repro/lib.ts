@@ -17,12 +17,19 @@ export const SECRET = 'whsec_sample_not_a_real_secret';
 
 // Fake payment provider. Honours an Idempotency-Key header the way many providers document one.
 export function startProvider() {
-  const state = { charges: [] as any[], refunds: [] as any[], payouts: [] as any[], failRefundOnCall: 0, refundCalls: 0, delayMs: 0, keys: new Map<string, any>() };
+  const state = { charges: [] as any[], refunds: [] as any[], payouts: [] as any[], failRefundOnCall: 0, refundCalls: 0, slowFirstChargeResponseMs: 0, chargeCalls: 0, failNextCharge: false, chargeAmountOverride: 0, delayMs: 0, keys: new Map<string, any>() };
   const server = http.createServer(async (req, res) => {
+    if (req.method === 'GET' && req.url?.startsWith('/charges/by-key/')) {
+      // lookup of a charge by the idempotency key it was created with
+      const found = state.keys.get(decodeURIComponent(req.url.slice('/charges/by-key/'.length)));
+      res.writeHead(found ? 200 : 404, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify(found ?? {}));
+    }
     let raw = '';
     for await (const c of req) raw += c;
     const body = JSON.parse(raw || '{}');
     if (state.delayMs) await new Promise((r) => setTimeout(r, state.delayMs));
+    if (req.url === '/charges' && state.failNextCharge) { state.failNextCharge = false; res.writeHead(500); return res.end('{}'); }
     if (req.url === '/refunds' && ++state.refundCalls === state.failRefundOnCall) { res.writeHead(500); return res.end('{}'); }
     const key = req.headers['idempotency-key'] as string | undefined;
     if (key && state.keys.has(key)) {
@@ -31,9 +38,11 @@ export function startProvider() {
     }
     const kind = req.url === '/charges' ? 'ch_' : req.url === '/payouts' ? 'po_' : 're_';
     const list = kind === 'ch_' ? state.charges : kind === 'po_' ? state.payouts : state.refunds;
-    const rec = { id: kind + (list.length + 1), ...body };
+    const rec: any = { id: kind + (list.length + 1), ...body };
+    if (kind === 'ch_' && state.chargeAmountOverride) { rec.amount_cents = state.chargeAmountOverride; state.chargeAmountOverride = 0; }
     list.push(rec);
     if (key) state.keys.set(key, rec);
+    if (req.url === '/charges' && ++state.chargeCalls === 1 && state.slowFirstChargeResponseMs) await new Promise((r) => setTimeout(r, state.slowFirstChargeResponseMs));
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify(rec));
   });

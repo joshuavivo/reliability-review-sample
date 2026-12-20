@@ -1,0 +1,5 @@
+target: fixed (earlier version of the fix: fix-v6)
+charges at the provider: 1; order status: failed; ledger charge rows: 0; payout jobs: 0
+some client was told the order succeeded: yes; the payment is recorded: no
+
+RESULT: DEFECT REPRODUCED

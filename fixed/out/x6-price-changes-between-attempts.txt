@@ -1,0 +1,7 @@
+target: fixed
+attempt 1 (poster at 2000 cents, the provider refuses) -> HTTP 500
+the price of the poster is now 2500 cents
+attempt 2 (same request) -> HTTP 200 {"order_id":1,"charged_cents":2000}
+charged at the provider: 2000 cents; order saved: total 2000 cents, status paid
+
+RESULT: OK (defect not present)
