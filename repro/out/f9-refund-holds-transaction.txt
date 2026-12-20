@@ -1,6 +1,6 @@
 target: app
 400 ms into two slow refunds: connections 'idle in transaction' = 2
-unrelated GET /orders/3 -> HTTP 200 in 1100 ms (a primary-key read)
+unrelated GET /orders/3 -> HTTP 200 in 1101 ms (a primary-key read)
 both refunds finished after 1508 ms
 
 RESULT: DEFECT REPRODUCED

@@ -1,0 +1,7 @@
+target: fixed (earlier version of the fix: fix-v5)
+attempt 1 -> HTTP 500 {"error":"internal error"}   (fault fired: true); charges so far: 1
+retry of the same request -> HTTP 409 {"error":"a request with this key is still in progress; send it again shortly"}
+charges at the provider: 1; order status: pending; ledger charge rows: 0; payout jobs: 0
+provider charged the wrong amount: HTTP 500; order status: pending; the retry -> HTTP 409; extra charges by the retry: 0
+
+RESULT: DEFECT REPRODUCED

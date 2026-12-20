@@ -2,9 +2,9 @@
 
 A review does not include making fixes. This folder is a patched copy of the fictional sample app, kept only so a reader can check that each finding in `../REPORT.md` is real and each fix plan works. `app-vs-fixed.diff` is the full difference; `out/` holds the saved outputs of the same scripts run against this code, and `out/earlier-versions/` the outputs of the checks run against the earlier versions in `../repro/`.
 
-## Four faults in earlier versions of the F1 and F9 fixes
+## Eight faults in earlier versions of the F1 and F9 fixes
 
-The first version of the fixes passed all the scripts and still had faults that only showed up when a retry or a second request was added. Each was reproduced before it was fixed. The three earlier versions are kept (`repro/fix-v1/` to `repro/fix-v3/`) so the outputs can be re-run. They show that a fix passing the original script is not yet a finished fix.
+The first version of the fixes passed all the scripts and still had faults that only showed up when a retry or a second request was added. Each was reproduced before it was fixed. The six earlier versions are kept (`repro/fix-v1/` to `repro/fix-v6/`) so the outputs can be re-run. They show that a fix passing the original script is not yet a finished fix.
 
 **A reused key with a different request.** The first version returned the stored order's id but recomputed the amount from the new request: the key was reused with quantity 3 after quantity 1, the answer was 200 with 6000 cents, and only 2000 cents had been charged. Output from the first version, `fixed/out/earlier-versions/x1-reused-key.txt`:
 
@@ -99,3 +99,110 @@ charges at the provider: 2 (2000, 1999 cents); orders in database: 2
 
 RESULT: OK (defect not present)
 ```
+
+**Two simultaneous requests with the same key and different quantities.** The fourth version looked the key up, then charged, then inserted the order with `on conflict do nothing`. Two requests with the same customer and key arriving together could both pass the look-up. The provider, which dedupes on the key, charged once for the request it saw first; the database kept the order of whichever request inserted first. Here the provider charged 2000 cents for quantity 1 and the order saved says quantity 3, 6000 cents, paid. Output from the fourth version, `fixed/out/earlier-versions/x5-same-key-different-body-at-once.txt`:
+
+```
+target: fixed (earlier version of the fix: fix-v4)
+request A (qty 1) -> HTTP 409 {"error":"idempotency_key already used for a different request"}
+request B (qty 3) -> HTTP 201 {"order_id":1,"charged_cents":6000}
+charges at the provider: 1 (2000 cents)
+order saved: qty 3, total 6000 cents, status paid
+provider fails the charge: HTTP 500; the same request sent again: HTTP 201 {"order_id":3,"charged_cents":1999}
+charges made for that purchase: 1
+
+RESULT: DEFECT REPRODUCED
+```
+
+After the correction (reserve the key by inserting a `pending` order first, charge only if that insert won, check the amount the provider returns, then mark the row paid), `fixed/out/x5-same-key-different-body-at-once.txt`:
+
+```
+target: fixed
+request A (qty 1) -> HTTP 201 {"order_id":1,"charged_cents":2000}
+request B (qty 3) -> HTTP 409 {"error":"idempotency_key already used for a different request"}
+charges at the provider: 1 (2000 cents)
+order saved: qty 1, total 2000 cents, status paid
+provider fails the charge: HTTP 500; the same request sent again: HTTP 200 {"order_id":3,"charged_cents":1999}
+charges made for that purchase: 1
+
+RESULT: OK (defect not present)
+```
+
+**A retry after a refused charge used the new price.** The fifth version took a `failed` row back to `pending` and then charged a freshly computed amount. The first charge was refused; the product's price changed from 2000 to 2500 cents; the same request sent again was charged 2500 cents while the saved order said 2000. Output from the fifth version, `fixed/out/earlier-versions/x6-price-changes-between-attempts.txt`:
+
+```
+target: fixed (earlier version of the fix: fix-v5)
+attempt 1 (poster at 2000 cents, the provider refuses) -> HTTP 500
+the price of the poster is now 2500 cents
+attempt 2 (same request) -> HTTP 201 {"order_id":1,"charged_cents":2500}
+charged at the provider: 2500 cents; order saved: total 2000 cents, status paid
+
+RESULT: DEFECT REPRODUCED
+```
+
+After the correction (a retry always uses the amount stored on the reserved row), `fixed/out/x6-price-changes-between-attempts.txt`:
+
+```
+target: fixed
+attempt 1 (poster at 2000 cents, the provider refuses) -> HTTP 500
+the price of the poster is now 2500 cents
+attempt 2 (same request) -> HTTP 200 {"order_id":1,"charged_cents":2000}
+charged at the provider: 2000 cents; order saved: total 2000 cents, status paid
+
+RESULT: OK (defect not present)
+```
+
+The choice made here: "charge the stored amount" over "refuse with a 409 if the amount differs" because the stored amount is what the customer was shown on the first attempt, and the provider's key must keep seeing one amount.
+
+**A captured charge that was never recorded.** In the fifth version, if the card was charged and then recording the order failed (here, the database connection was cut), the row stayed `pending` and every retry got a 409: the customer was charged and had no order. The same happened on an amount mismatch. Output from the fifth version, `fixed/out/earlier-versions/x7-charge-captured-retry-completes.txt`:
+
+```
+target: fixed (earlier version of the fix: fix-v5)
+attempt 1 -> HTTP 500 {"error":"internal error"}   (fault fired: true); charges so far: 1
+retry of the same request -> HTTP 409 {"error":"a request with this key is still in progress; send it again shortly"}
+charges at the provider: 1; order status: pending; ledger charge rows: 0; payout jobs: 0
+provider charged the wrong amount: HTTP 500; order status: pending; the retry -> HTTP 409; extra charges by the retry: 0
+
+RESULT: DEFECT REPRODUCED
+```
+
+After the correction (a retry asks the provider for the charge by its key and, if it exists for the reserved amount, completes the order once; a charge for another amount sets the terminal status `needs_review`), `fixed/out/x7-charge-captured-retry-completes.txt`:
+
+```
+target: fixed
+attempt 1 -> HTTP 500 {"error":"internal error"}   (fault fired: true); charges so far: 1
+retry of the same request -> HTTP 200 {"order_id":1,"charged_cents":1999}
+charges at the provider: 1; order status: paid; ledger charge rows: 1; payout jobs: 1
+provider charged the wrong amount: HTTP 409; order status: needs_review; the retry -> HTTP 409; extra charges by the retry: 0
+
+RESULT: OK (defect not present)
+```
+
+**A success answer for an order that was marked failed.** In the sixth version, two identical requests arrived together and the provider refused one of the two calls. The request that was refused marked the row `failed` while the other request's call, with the same key, had succeeded; the other request's final update then matched no row, and it returned success anyway. One client was told the order succeeded, the provider held one charge, and the order row said `failed`, with no ledger line and no payout job. Output from the sixth version, `fixed/out/earlier-versions/x8-identical-at-once-one-refused.txt`:
+
+```
+target: fixed (earlier version of the fix: fix-v6)
+charges at the provider: 1; order status: failed; ledger charge rows: 0; payout jobs: 0
+some client was told the order succeeded: yes; the payment is recorded: no
+
+RESULT: DEFECT REPRODUCED
+```
+
+After the correction (a refused request looks for a charge under the key before marking the row `failed`; the final update accepts `pending` or `failed`; and when it changes no row the answer is read from the stored order, so success is reported only when the payment is recorded), `fixed/out/x8-identical-at-once-one-refused.txt`:
+
+```
+target: fixed
+charges at the provider: 1; order status: paid; ledger charge rows: 1; payout jobs: 1
+some client was told the order succeeded: yes; the payment is recorded: yes
+
+RESULT: OK (defect not present)
+```
+
+## Limits of the sample's fix
+
+- (a) Two requests can work on the same reserved order at the same time. The fix makes the outcome correct for the cases checked (`repro/x5` to `x8`), but a production version would give each attempt a lease, so that only its owner can change the row.
+- (b) A retry after a failed charge charges the price stored at the first attempt, by design. A production version would expire a reservation after a short window and quote again.
+- (c) Nothing completes a `pending` order unless the client sends the request again. A production version needs a reconciliation job. A `needs_review` order waits for a person.
+- (d) The lookup of a charge by its key assumes the real provider offers one, and that it handles two simultaneous calls with the same key safely; the stand-in provider does both.
+
+Scoping exactly this kind of work is what the fix quote at the end of a real review is for.
