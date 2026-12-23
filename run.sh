@@ -3,6 +3,7 @@
 set -u
 cd "$(dirname "$0")"
 PORT=55455
+export PGPORT=$PORT  # the scripts read PGPORT; one already set in your shell could name another server
 
 # Refuse to run if something already listens on the port: this script creates and drops databases.
 if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
