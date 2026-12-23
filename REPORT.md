@@ -1,14 +1,21 @@
 # Sample report: Postgres and payments reliability review
 
-The MIT licence in `LICENSE` covers the code. The text of `REPORT.md` is copyright Joshua Vivo and is not licensed for reuse as a template; you may share it unmodified.
+**In short:** this app can charge a customer twice, credit a wallet twice, give out a one-time credit ten times, and pay a supplier twice for one order. Each problem below was made to happen against a real PostgreSQL database, with the script and its output, and comes with a plan for fixing it.
 
-**Everything in this report is fictional.** The company (Quillmere Goods, fictional), the app, the people and the data were invented for this sample. Nothing here comes from any real client's code. The defects were written into the app on purpose so each one could be reproduced. A real report has the same shape, with the buyer's code in place of `app/`. How many findings a real review has, and which of them can be reproduced, depends on the code. The defects here were planted, so this sample shows the method and the shape of the report, not a hit rate.
+*The app, the company and everyone in it are invented for this sample; see [About this sample](#about-this-sample).*
 
-This is a sample of the report from the review described at https://shadowvivo.com/reliability-review/.
+## What could happen to the money
 
-**How it was made:** this sample, its app and its scripts were built with AI assistance (Claude), then every output below was produced by running the scripts, not written by hand.
+| What goes wrong | When it happens | What it cost in the test | Details |
+|---|---|---|---|
+| A customer is charged twice | The connection drops just as the order is saved, and they try again | 2 orders and 2 charges for one purchase | F1 |
+| A wallet is credited twice | The payment provider sends the same notice twice | $50 in the wallet after a $25 payment | F2 |
+| A one-time welcome credit is claimed again and again | Many requests arrive at the same moment | 10 credits for one customer | F3 |
+| A supplier is paid twice | Two background workers pick up the same job | 2 payouts of $20 for one order | F5 |
+| A customer adds money to their own wallet | They "spend" a negative amount | A $10 wallet became $15 | F6 |
+| A card is charged a nonsense amount | The order quantity is negative or a fraction | A charge of minus $20; a charge of $30 with no order saved | F7 |
 
-**Scope of this sample:** a small order-and-wallet service (Node.js, TypeScript, `pg`, one PostgreSQL database, one payment provider), 276 lines of TypeScript and SQL in `app/`, reviewed read-only. The sample app is small on purpose, so a reader can follow all of it; the scope the review covers is on the [offer page](https://shadowvivo.com/reliability-review/). Every reproduction ran on a throwaway PostgreSQL 16.14 on a laptop, never on a live database.
+The full list, including three smaller or harder-to-see problems, is next.
 
 ## Summary: what can lose or double money
 
@@ -32,6 +39,18 @@ Findings that touch money come first, then by severity. The two severity levels 
 F6 and F8 are outside the four failure modes the review is built around; they are included as examples of something found along the way.
 
 **If you read only one thing:** run `repro/f1-lost-commit-double-charge.ts` (command below) and watch the second charge happen.
+
+## About this sample
+
+The MIT licence in `LICENSE` covers the code. The text of `REPORT.md` is copyright Joshua Vivo and is not licensed for reuse as a template; you may share it unmodified.
+
+**Everything in this report is fictional.** The company (Quillmere Goods, fictional), the app, the people and the data were invented for this sample. Nothing here comes from any real client's code. The defects were written into the app on purpose so each one could be reproduced. A real report has the same shape, with the buyer's code in place of `app/`. How many findings a real review has, and which of them can be reproduced, depends on the code. The defects here were planted, so this sample shows the method and the shape of the report, not a hit rate.
+
+This is a sample of the report from the review described at https://shadowvivo.com/reliability-review/.
+
+**How it was made:** this sample, its app and its scripts were built with AI assistance (Claude), then every output below was produced by running the scripts, not written by hand.
+
+**Scope of this sample:** a small order-and-wallet service (Node.js, TypeScript, `pg`, one PostgreSQL database, one payment provider), 276 lines of TypeScript and SQL in `app/`, reviewed read-only. The sample app is small on purpose, so a reader can follow all of it; the scope the review covers is on the [offer page](https://shadowvivo.com/reliability-review/). Every reproduction ran on a throwaway PostgreSQL 16.14 on a laptop, never on a live database.
 
 ## How to reproduce
 
